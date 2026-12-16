@@ -18,7 +18,12 @@ import dotenv from "dotenv";
 import { readFileSync } from "fs";
 import { fileURLToPath } from "url";
 import { dirname, join } from "path";
-import { buildSortPrompt, CATEGORIES, parseSortResponse } from "../shared/sortPrompt.js";
+import { buildSortPrompt, CATEGORIES as TASK_CATEGORIES, THOUGHT_TYPES, parseSortResponse } from "../shared/sortPrompt.js";
+
+// Expected labels: a task tray (today/tomorrow/week/someday) or a thought type
+// (worry/feeling/idea/note).
+const CATEGORIES = [...TASK_CATEGORIES, ...THOUGHT_TYPES];
+import { CLAUDE_MODEL } from "../shared/model.js";
 
 dotenv.config();
 
@@ -39,7 +44,7 @@ async function callSort(text) {
       "anthropic-version": "2023-06-01",
     },
     body: JSON.stringify({
-      model: "claude-sonnet-4-6",
+      model: CLAUDE_MODEL,
       max_tokens: 2000,
       messages: [{ role: "user", content: buildSortPrompt(text) }],
     }),
@@ -71,6 +76,7 @@ async function main() {
   const mismatches = [];
   const parseErrors = [];
   const consistencyIssues = [];
+  const followUps = [];
 
   let correct = 0;
   let total = 0;
@@ -86,9 +92,20 @@ async function main() {
       continue;
     }
 
-    const categories = predictions.map((p) => (p.items[0] ? p.items[0].category : null));
+    // A thought-expected row is judged on the first thought, a task row on the
+    // first task — falling back to the other list when the model put it there.
+    const expectThought = THOUGHT_TYPES.includes(expected);
+    const categories = predictions.map((p) => {
+      const task = p.items[0]?.category ?? null;
+      const thought = p.thoughts?.[0]?.type ?? null;
+      return expectThought ? (thought ?? task) : (task ?? thought);
+    });
     if (categories.some((c) => c === null)) {
-      parseErrors.push({ text, error: "Response did not contain a usable item" });
+      if (predictions.some((p) => p.pending?.length)) {
+        followUps.push({ text, expected });
+      } else {
+        parseErrors.push({ text, error: "Response did not contain a usable item" });
+      }
       continue;
     }
 
@@ -129,10 +146,10 @@ async function main() {
   });
 
   console.log("\nConfusion matrix (rows = expected, columns = predicted):");
-  const header = "".padEnd(12) + CATEGORIES.map((c) => c.padEnd(11)).join("");
+  const header = "".padEnd(12) + CATEGORIES.map((c) => c.padEnd(10)).join("");
   console.log(header);
   CATEGORIES.forEach((expected) => {
-    const row = CATEGORIES.map((predicted) => String(confusion[expected][predicted]).padEnd(11)).join("");
+    const row = CATEGORIES.map((predicted) => String(confusion[expected][predicted]).padEnd(10)).join("");
     console.log(expected.padEnd(12) + row);
   });
 
@@ -153,6 +170,11 @@ async function main() {
         console.log(`  "${c.text}" -> ${c.categories.join(", ")}`);
       });
     }
+  }
+
+  if (followUps.length) {
+    console.log(`\nAsked a follow-up question instead of sorting (${followUps.length}, not scored):`);
+    followUps.forEach((f) => console.log(`  "${f.text}" (expected ${f.expected})`));
   }
 
   if (parseErrors.length) {

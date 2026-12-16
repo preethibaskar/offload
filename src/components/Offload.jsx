@@ -20,6 +20,14 @@ import {
   inferCategoryFromAnswer,
 } from "../../shared/sortProfile.js";
 import PreferencesPanel from "./PreferencesPanel";
+import TabBar from "./TabBar";
+import ThoughtsTab from "./ThoughtsTab";
+import { useThoughts } from "../hooks/useThoughts";
+
+const TAB_KEY = "offload-active-tab";
+const readSavedTab = () => {
+  try { return localStorage.getItem(TAB_KEY) === "thoughts" ? "thoughts" : "tasks"; } catch { return "tasks"; }
+};
 
 const CATS = [
   { id: "today", label: "Today", icon: Check },
@@ -113,6 +121,13 @@ export default function Offload() {
   const [sortClarification, setSortClarification] = useState(null);
   const [clarifyAnswers, setClarifyAnswers] = useState({});
   const [sortProfile, setSortProfile] = useState({ rules: [], examples: [] });
+  const [activeTab, setActiveTab] = useState(readSavedTab);
+  const [unseenThoughts, setUnseenThoughts] = useState(0);
+  const [thoughtsNudge, setThoughtsNudge] = useState(null);
+  const thoughtsApi = useThoughts();
+  const activeTabRef = useRef(activeTab);
+  const thoughtsApiRef = useRef(thoughtsApi);
+  thoughtsApiRef.current = thoughtsApi;
   const loadIdRef = useRef(0);
   const dumpRef = useRef("");
   const itemsRef = useRef([]);
@@ -173,6 +188,38 @@ export default function Offload() {
   useEffect(() => {
     dumpRef.current = dump;
   }, [dump]);
+
+  const switchTab = useCallback((tab) => {
+    setActiveTab(tab);
+    activeTabRef.current = tab;
+    if (tab === "thoughts") {
+      setUnseenThoughts(0);
+      setThoughtsNudge(null);
+    }
+    try { localStorage.setItem(TAB_KEY, tab); } catch { /* per-device convenience only */ }
+  }, []);
+
+  // Saves thoughts from a sort. If saving fails, puts their text back in the
+  // dump box so nothing the user wrote is lost.
+  const saveSortedThoughts = useCallback(async (rawThoughts) => {
+    if (!rawThoughts?.length) return;
+    try {
+      const saved = await thoughtsApiRef.current.addThoughts(rawThoughts);
+      if (!saved.length) return;
+      if (activeTabRef.current !== "thoughts") {
+        setUnseenThoughts((n) => n + saved.length);
+        setThoughtsNudge({
+          count: saved.length,
+          distress: saved.some((t) => t.distress),
+        });
+      }
+    } catch (err) {
+      console.error("Failed to save thoughts:", err.message);
+      const text = rawThoughts.map((t) => t.text).join("\n");
+      setDump((prev) => (prev.trim() ? `${prev}\n${text}` : text));
+      setError("Couldn't save your thoughts — they're back in the dump box. (Has supabase/schema.sql been re-run?)");
+    }
+  }, []);
 
   useEffect(() => {
     itemsRef.current = items;
@@ -308,6 +355,7 @@ export default function Offload() {
           preferences: prefs,
           planDay: dateKey,
           sortProfile: sortProfileRef.current,
+          themes: thoughtsApiRef.current.themes,
         }),
       });
       if (!response.ok) {
@@ -315,7 +363,11 @@ export default function Offload() {
         throw new Error(err.error || "Sort request failed");
       }
       const data = await response.json();
-      const { items, pending } = parseSortResponse(data);
+      const { items, pending, thoughts } = parseSortResponse(data);
+
+      if (thoughts.length > 0) {
+        void saveSortedThoughts(thoughts);
+      }
 
       if (items.length > 0) {
         applySortedItems(items);
@@ -334,7 +386,7 @@ export default function Offload() {
         );
       }
 
-      if (items.length === 0 && pending.length === 0) {
+      if (items.length === 0 && pending.length === 0 && thoughts.length === 0) {
         console.warn("[sort] API returned no items. Raw response:", data);
         throw new Error("Sort returned no items — try again.");
       }
@@ -349,7 +401,7 @@ export default function Offload() {
     } finally {
       setPendingSorts((n) => Math.max(0, n - 1));
     }
-  }, [dateKey, applySortedItems]);
+  }, [dateKey, applySortedItems, saveSortedThoughts]);
 
   const sortDump = useCallback(() => {
     const dumpText = dumpRef.current.trim();
@@ -868,6 +920,11 @@ export default function Offload() {
         .clarify-skip { border: 1px solid var(--line); background: var(--paper-raised); color: var(--ink-soft);
           border-radius: 8px; padding: 8px 14px; font-size: 13px; cursor: pointer; }
         .clarify-skip:hover { border-color: var(--ink-soft); color: var(--ink); }
+        .thoughts-nudge { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+          background: var(--tomorrow-bg); color: var(--tomorrow); border-radius: 10px; padding: 10px 14px;
+          font-size: 13px; margin-bottom: 18px; flex-wrap: wrap; }
+        .thoughts-nudge.heavy { background: var(--waiting-bg); color: var(--waiting); }
+        .thoughts-nudge .carryover-btn { border-color: currentColor; color: inherit; }
         .sorting-banner { display: flex; align-items: center; gap: 8px; background: var(--paper-raised);
           border: 1px solid var(--line); color: var(--ink-soft); border-radius: 10px; padding: 10px 14px;
           font-size: 13px; margin-bottom: 18px; }
@@ -884,6 +941,8 @@ export default function Offload() {
         </div>
         <p className="offload-sub">Get it out of your head. Sort it once. Let the trays hold it.</p>
 
+        <TabBar active={activeTab} onChange={switchTab} badges={{ thoughts: unseenThoughts }} />
+
         {pendingSorts > 0 && (
           <div className="sorting-banner">
             <Loader2 size={14} className="spin" />
@@ -891,6 +950,24 @@ export default function Offload() {
               Sorting {pendingSorts === 1 ? "your dump" : `${pendingSorts} dumps`} in the background
               — keep typing or start your next one.
             </span>
+          </div>
+        )}
+
+        {activeTab === "thoughts" ? (
+          <ThoughtsTab api={thoughtsApi} />
+        ) : (
+        <>
+        {thoughtsNudge && (
+          <div className={`thoughts-nudge ${thoughtsNudge.distress ? "heavy" : ""}`}>
+            <span>
+              {thoughtsNudge.distress
+                ? <>Some of what you wrote sounded really heavy. It's saved in <b>Thoughts</b>, with some places to reach out if you need to.</>
+                : <>💭 <b>{thoughtsNudge.count}</b> {thoughtsNudge.count === 1 ? "thought" : "thoughts"} set aside in <b>Thoughts</b> — out of your head, not on your to-do list.</>}
+            </span>
+            <div className="carryover-actions">
+              <button type="button" className="carryover-btn" onClick={() => switchTab("thoughts")}>View</button>
+              <button type="button" className="carryover-btn" onClick={() => setThoughtsNudge(null)}>Got it</button>
+            </div>
           </div>
         )}
 
@@ -989,7 +1066,7 @@ export default function Offload() {
         <>
             <div className="dumpzone">
               <textarea
-                placeholder="Everything on your mind, no order needed — deadlines, errands, half-formed ideas..."
+                placeholder="Everything on your mind, no order needed — deadlines, errands, worries, half-formed ideas..."
                 value={dump}
                 onChange={(e) => setDump(e.target.value)}
               />
@@ -1212,6 +1289,8 @@ export default function Offload() {
               })}
             </div>
           </>
+        </>
+        )}
       </div>
     </div>
   );

@@ -76,5 +76,21 @@
   { "text": "need approval from my manager before booking travel", "expected": "week" },
   { "text": "waiting for the neighbor to get back about the fence", "expected": "week" },
   { "text": "pending response from the venue about availability", "expected": "week" },
-  { "text": "still need dad to send his flight info", "expected": "week" }
+  { "text": "still need dad to send his flight info", "expected": "week" },
+  { "text": "worried my manager thinks i'm not pulling my weight", "expected": "worry" },
+  { "text": "what if the biopsy results come back bad", "expected": "worry" },
+  { "text": "anxious that we won't have enough saved if the car dies", "expected": "worry" },
+  { "text": "keep thinking i said something weird at the party", "expected": "worry" },
+  { "text": "so tired today, slept maybe four hours", "expected": "feeling" },
+  { "text": "feeling really proud of how the presentation went", "expected": "feeling" },
+  { "text": "lonely this week, everyone seems busy", "expected": "feeling" },
+  { "text": "overwhelmed and kind of numb honestly", "expected": "feeling" },
+  { "text": "app idea: something that reminds you to water plants based on weather", "expected": "idea" },
+  { "text": "what if the team did a monthly show-and-tell", "expected": "idea" },
+  { "text": "a podcast interviewing grandparents about their first jobs could be cool", "expected": "idea" },
+  { "text": "fun concept for a birthday party: everyone brings a dish from their hometown", "expected": "idea" },
+  { "text": "mom's flight lands at 4:20 on the 22nd", "expected": "note" },
+  { "text": "the spare key is under the blue planter", "expected": "note" },
+  { "text": "jess is allergic to shellfish", "expected": "note" },
+  { "text": "our wifi password is on the back of the router", "expected": "note" }
 ]

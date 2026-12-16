@@ -1,56 +1,30 @@
 import { buildSortPrompt } from "../shared/sortPrompt.js";
 import { computeCapacitySnapshot, normalizePreferences } from "../shared/preferences.js";
-import { getServerSupabaseConfigError, createServerClients } from "./supabaseClients.js";
+import { requireUser, createRateLimiter } from "./_auth.js";
 import { sanitizeEnvValue } from "./env.js";
+import { CLAUDE_MODEL } from "../shared/model.js";
+import { normalizeTheme } from "../shared/thoughts.js";
 
 // This runs on the server (Vercel), never in the browser. The Anthropic API
 // key below is read from an environment variable set in the Vercel project
 // dashboard — it never appears in any file the browser downloads.
 
-// Very small in-memory rate limit: resets whenever the function cold-starts,
-// so it's not a hard guarantee, but it stops a single runaway client from
-// hammering the API within one warm instance. Good enough to start; swap in
-// a real store (e.g. a Supabase table or Upstash) if usage grows.
-const callLog = new Map(); // userId -> [timestamps]
-const MAX_CALLS_PER_HOUR = 30;
-
-function isRateLimited(userId) {
-  const now = Date.now();
-  const hourAgo = now - 60 * 60 * 1000;
-  const calls = (callLog.get(userId) || []).filter((t) => t > hourAgo);
-  calls.push(now);
-  callLog.set(userId, calls);
-  return calls.length > MAX_CALLS_PER_HOUR;
-}
+// Soft limit (resets on cold start) to protect the Anthropic quota.
+const isRateLimited = createRateLimiter(30);
 
 export default async function handler(req, res) {
   if (req.method !== "POST") {
     return res.status(405).json({ error: "Method not allowed" });
   }
 
-  const { supabaseAdmin } = createServerClients();
-  if (!supabaseAdmin || getServerSupabaseConfigError()) {
-    return res.status(503).json({ error: "Server auth is not configured." });
-  }
+  const auth = await requireUser(req, res);
+  if (!auth) return;
 
-  // Require a valid Supabase session — this is what stops a stranger who
-  // finds the URL from using your Anthropic quota. Only people who were
-  // invited (see scripts/invite.js) can ever have a valid token here.
-  const authHeader = req.headers.authorization || "";
-  const token = authHeader.replace("Bearer ", "");
-  if (!token) {
-    return res.status(401).json({ error: "Not signed in" });
-  }
-  const { data: userData, error: userError } = await supabaseAdmin.auth.getUser(token);
-  if (userError || !userData?.user) {
-    return res.status(401).json({ error: "Invalid session" });
-  }
-
-  if (isRateLimited(userData.user.id)) {
+  if (isRateLimited(auth.user.id)) {
     return res.status(429).json({ error: "Rate limit exceeded, try again later" });
   }
 
-  const { dump, existingItems, preferences, planDay, clarifications, sortProfile } = req.body || {};
+  const { dump, existingItems, preferences, planDay, clarifications, sortProfile, themes } = req.body || {};
   if (!dump || !dump.trim()) {
     return res.status(400).json({ error: "Empty dump" });
   }
@@ -71,6 +45,9 @@ export default async function handler(req, res) {
     capacity,
     clarifications: clarificationsList?.length ? clarificationsList : null,
     sortProfile: sortProfile?.rules?.length || sortProfile?.examples?.length ? sortProfile : null,
+    existingThemes: Array.isArray(themes)
+      ? [...new Set(themes.map(normalizeTheme).filter(Boolean))].slice(0, 40)
+      : [],
   });
 
   const anthropicKey = sanitizeEnvValue(process.env.ANTHROPIC_API_KEY);
@@ -90,7 +67,7 @@ export default async function handler(req, res) {
         "anthropic-version": "2023-06-01",
       },
       body: JSON.stringify({
-        model: "claude-sonnet-4-6",
+        model: CLAUDE_MODEL,
         max_tokens: 2000,
         messages: [{ role: "user", content: prompt }],
       }),

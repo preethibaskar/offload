@@ -7,6 +7,7 @@ dotenv.config();
 const API_ROUTES = {
   "/api/sort": () => import("./api/sort.js"),
   "/api/login": () => import("./api/login.js"),
+  "/api/reflect": () => import("./api/reflect.js"),
 };
 
 // Vite only serves the frontend. Wire up /api/* locally so serverless

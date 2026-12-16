@@ -11,6 +11,8 @@ and Claude sorts it into **Today**, **Tomorrow**, **This Week**, or **Someday**.
 - **All open items, always** — On load, incomplete tasks from every saved day are consolidated into one view (no history or day-picker).
 - **Daily capacity** — Set how much time and how many items fit in Today; the sorter respects those limits.
 - **Learns your preferences** — When you move an item to a different tray, that correction is logged and used to personalize future sorts.
+- **Thoughts tab** — Worries, feelings, ideas and notes in a dump are set aside in a separate tab instead of becoming tasks. Each gets a short theme label; you can pin, edit (text or type) and delete them.
+- **Help me think about this** — On any worry, feeling or idea, Claude offers a different angle, questions to reflect on, one small step, and (if the theme has come up before) the pattern. You can ask follow-up questions or push back; the conversation is saved with the thought. When a worry/feeling theme comes up 3+ times in 14 days, the tab suggests looking at it differently. If something sounds like real distress, crisis resources are shown first.
 
 ```mermaid
 flowchart TB
@@ -69,6 +71,7 @@ don't use this model for open/public apps.
 2. In the SQL editor, run `supabase/schema.sql` — this creates:
    - `kv_store` — per-user plans, preferences, recurring items, and sort profiles
    - `corrections` — tray overrides and clarification answers for personalization
+   - `thoughts` — non-task thoughts (worry / feeling / idea / note) with theme, pin and cached reflection
    - Row Level Security policies so each user only sees their own data
 3. In **Project Settings → API**, copy:
    - the Project URL → `VITE_SUPABASE_URL`
@@ -81,8 +84,8 @@ don't use this model for open/public apps.
    turn off "Allow new users to sign up" so account creation is only
    ever possible through `npm run invite`.
 
-If you deployed before the sort-profile feature, re-run `supabase/schema.sql`
-so the `corrections` read policy is applied (`Users can read their own corrections`).
+If you deployed before the sort-profile or Thoughts features, re-run `supabase/schema.sql`
+(safe to re-run) so the `corrections` read policy and the `thoughts` table exist.
 
 ## Local development
 
@@ -155,6 +158,10 @@ Key files:
 | `shared/sortProfile.js` | Builds personalization rules from corrections |
 | `shared/preferences.js` | Daily capacity defaults and helpers |
 | `api/sort.js` | Auth, rate limit, Anthropic call |
+| `shared/thoughts.js` | Thought types, theme normalization, repeat-theme detection |
+| `shared/reflectPrompt.js` | "Help me think about this" prompt and parser |
+| `api/reflect.js` | Loads a thought + same-theme history, calls Claude, caches the reflection |
+| `shared/model.js` | The Claude model used everywhere |
 
 ## Testing sort accuracy
 
@@ -162,8 +169,8 @@ Key files:
 npm run eval
 ```
 
-Runs `eval/dataset.json` (70 hand-labeled examples across all four
-categories) through the exact same prompt `api/sort.js` uses, and prints:
+Runs `eval/dataset.json` (86 hand-labeled examples: the four task trays
+plus the four thought types) through the exact same prompt `api/sort.js` uses, and prints:
 
 - overall + per-category accuracy
 - a confusion matrix (which categories get mixed up with which)

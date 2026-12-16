@@ -47,3 +47,45 @@ create policy "Users can read their own corrections"
   on corrections
   for select
   using (auth.uid() = user_id);
+
+-- Non-task thoughts pulled out of brain dumps (Thoughts tab): worries,
+-- feelings, ideas and notes. `theme` is a short topic label used to spot
+-- repeated themes; `reflection` caches the last "Help me think about this"
+-- response. Kept indefinitely so patterns can be tracked over time.
+create table if not exists thoughts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid references auth.users (id) on delete cascade not null default auth.uid(),
+  text text not null,
+  type text not null check (type in ('worry', 'feeling', 'idea', 'note')),
+  theme text,
+  pinned boolean not null default false,
+  distress boolean not null default false,
+  reflection jsonb,
+  reflected_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists thoughts_user_created_idx on thoughts (user_id, created_at desc);
+
+alter table thoughts enable row level security;
+
+drop policy if exists "Users can read their own thoughts" on thoughts;
+create policy "Users can read their own thoughts"
+  on thoughts for select
+  using (auth.uid() = user_id);
+
+drop policy if exists "Users can add their own thoughts" on thoughts;
+create policy "Users can add their own thoughts"
+  on thoughts for insert
+  with check (auth.uid() = user_id);
+
+drop policy if exists "Users can update their own thoughts" on thoughts;
+create policy "Users can update their own thoughts"
+  on thoughts for update
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+drop policy if exists "Users can delete their own thoughts" on thoughts;
+create policy "Users can delete their own thoughts"
+  on thoughts for delete
+  using (auth.uid() = user_id);
